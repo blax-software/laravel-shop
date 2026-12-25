@@ -424,6 +424,7 @@ class Order extends Model
         ?string $provider = null
     ): self {
         DB::transaction(function () use ($amount, $reference, $method, $provider) {
+            $this->reloadPaymentStateForUpdate();
             $this->amount_paid = ($this->amount_paid ?? 0) + $amount;
 
             if ($reference) {
@@ -461,6 +462,7 @@ class Order extends Model
     public function recordRefund(int $amount, ?string $reason = null): self
     {
         DB::transaction(function () use ($amount, $reason) {
+            $this->reloadPaymentStateForUpdate();
             $this->amount_refunded = ($this->amount_refunded ?? 0) + $amount;
             $this->save();
 
@@ -479,6 +481,36 @@ class Order extends Model
         });
 
         return $this;
+    }
+
+    /**
+     * Lock this order's row for the running transaction and reload the payment
+     * counters, their timestamps and the status from it. Webhooks, queue jobs and
+     * admins can each hold their own copy of an order; without this, a copy adds a
+     * payment to its stale amount_paid and overwrites the other one, and a copy with
+     * a stale null paid_at announces OrderPaid a second time. A column the caller
+     * changed on this copy is kept as the caller set it.
+     */
+    protected function reloadPaymentStateForUpdate(): void
+    {
+        if (! $this->exists) {
+            return;
+        }
+
+        $columns = ['amount_paid', 'amount_refunded', 'paid_at', 'refunded_at', 'status'];
+        $stored = static::query()->whereKey($this->getKey())->lockForUpdate()->first($columns);
+
+        if (! $stored) {
+            return;
+        }
+
+        $raw = $stored->getAttributes();
+        foreach ($columns as $column) {
+            if (! $this->isDirty($column)) {
+                $this->attributes[$column] = $raw[$column] ?? null;
+                $this->syncOriginalAttribute($column);
+            }
+        }
     }
 
     /**

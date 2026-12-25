@@ -424,6 +424,13 @@ update that sets `paid_at`). Partial payments and later saves of an already-paid
 order do not re-fire it. Listen to it for fulfilment, invoicing or confirmation
 mail; the event carries the order as your configured `shop.models.order` class.
 
+`recordPayment()` and `recordRefund()` lock the order row and reload
+`amount_paid`, `amount_refunded`, `paid_at`, `refunded_at` and `status` before
+adding, so two processes holding their own copy of the same order (a webhook and
+a queue job) add up instead of overwriting each other, and a stale copy never
+announces `OrderPaid` a second time. A column you changed on the copy yourself
+is kept.
+
 ### Update Order Status
 
 ```php
