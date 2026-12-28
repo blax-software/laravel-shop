@@ -2410,6 +2410,17 @@ class Cart extends Model
     }
 
     /**
+     * A product's text for its Stripe line: translated when the checkout names a locale,
+     * the plain column otherwise (and when there is no translation).
+     */
+    protected function lineItemText(mixed $named, string $key, ?string $locale): ?string
+    {
+        $text = $locale !== null && method_exists($named, 'getLocalized') ? $named->getLocalized($key, $locale) : null;
+
+        return is_string($text) && $text !== '' ? $text : ($named->{$key} ?? null);
+    }
+
+    /**
      * Create a Stripe Checkout Session for this cart
      *
      * This method:
@@ -2422,7 +2433,8 @@ class Cart extends Model
      * - Creates line items with descriptions including booking dates
      * - Returns the Stripe checkout session
      *
-     * @param  array  $options  Optional session parameters (success_url, cancel_url, etc.)
+     * @param  array  $options  Optional session parameters (success_url, cancel_url, etc.). `locale` names and
+     *                          describes the lines in that language, from the product's translations.
      * @param  string|null  $url  Optional fullPath URL for success and cancel URLs
      * @return mixed Stripe\Checkout\Session instance
      *
@@ -2516,7 +2528,7 @@ class Cart extends Model
             $named = $product instanceof ProductPrice ? ($product->purchasable ?? $product) : $product;
 
             // Get product name (use short_description if available, otherwise name)
-            $productName = $named->name ?? 'Product ['.$named->id.']';
+            $productName = $this->lineItemText($named, 'name', $options['locale'] ?? null) ?? 'Product ['.$named->id.']';
 
             // Optionally name the chosen option ("Flat Art – A4"), so a product sold in
             // several prices shows the buyer which one they pay for (shop.stripe.line_item_price_name).
@@ -2525,7 +2537,7 @@ class Cart extends Model
             if ($priceName !== '' && config('shop.stripe.line_item_price_name', false) && $this->sellsInOptions($named)) {
                 $productName .= ' – '.$priceName;
             }
-            $description = $named->short_description ?? null;
+            $description = $this->lineItemText($named, 'short_description', $options['locale'] ?? null);
 
             // Build description with booking dates if available
             if ($item->from && $item->until) {

@@ -642,6 +642,40 @@ class CartCheckoutSessionTest extends TestCase
         $this->assertSame(['Shinsou Standee'], $this->lineNames);
     }
 
+    #[Test]
+    public function line_items_speak_the_locale_of_the_checkout()
+    {
+        config(['shop.stripe.enabled' => true, 'services.stripe.secret' => 'sk_test_fake']);
+
+        $product = Product::factory()->create([
+            'name' => 'Sticker design', 'short_description' => 'Your character', 'manage_stock' => false,
+            'meta' => ['i18n' => ['de' => ['name' => 'Sticker-Design', 'short_description' => 'Dein Charakter']]],
+        ]);
+        ProductPrice::factory()->create([
+            'purchasable_id' => $product->id, 'purchasable_type' => Product::class,
+            'unit_amount' => 3000, 'currency' => 'EUR', 'is_default' => true,
+        ]);
+
+        $this->cart->addToCart($product, 1);
+        $lines = [];
+        \Stripe\Checkout\Session::$createCallback = function ($params) use (&$lines) {
+            $lines[] = $params['line_items'][0]['price_data']['product_data'];
+
+            return (object) ['id' => 'mock_session_id'];
+        };
+
+        $urls = ['success_url' => 'https://example.com/s', 'cancel_url' => 'https://example.com/c'];
+        $this->cart->checkoutSession($urls);
+        $this->cart->checkoutSession([...$urls, 'locale' => 'de']);
+        $this->cart->checkoutSession([...$urls, 'locale' => 'pl']); // no Polish text: the product's own
+
+        $this->assertSame([
+            ['name' => 'Sticker design', 'description' => 'Your character'],
+            ['name' => 'Sticker-Design', 'description' => 'Dein Charakter'],
+            ['name' => 'Sticker design', 'description' => 'Your character'],
+        ], $lines);
+    }
+
     /**
      * Mock Stripe Checkout Session creation to avoid actual API calls
      */

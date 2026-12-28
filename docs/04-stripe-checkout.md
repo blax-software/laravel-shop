@@ -65,6 +65,16 @@ curl -X POST https://your-domain.com/api/shop/stripe/checkout/cart-uuid-here \
 
 Redirect the user to the `url` to complete payment.
 
+### Language of the lines
+
+`Cart::checkoutSession()` and `checkoutSessionLink()` take a `locale` option. With it, each line's
+name and description come from the product's translations (`meta.i18n.<locale>`), falling back to the
+product's own columns. Without it the columns are used as they are.
+
+```php
+$cart->checkoutSession(['locale' => 'de', 'success_url' => $success, 'cancel_url' => $cancel]);
+```
+
 ## Handling Success/Cancel
 
 ### Success URL
