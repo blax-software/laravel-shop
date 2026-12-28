@@ -17,6 +17,7 @@ use Blax\Shop\Models\Product;
 use Blax\Shop\Traits\HasBookingPriceCalculation;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Auth;
 
 class CartService
@@ -217,13 +218,17 @@ class CartService
 
         // Re-bind a guest cart to this connection. Never steal a customer's cart.
         if (! $cart->customer_id && $cart->session_id !== $sessionId) {
-            $cartModel::query()
-                ->where('session_id', $sessionId)
-                ->whereNull('customer_id')
-                ->whereKeyNot($cart->getKey())
-                ->delete();
+            // Another message of the same connection can open a guest cart between the
+            // delete and the update (session_id is unique): clear that one too and go again.
+            retry(3, function () use ($cartModel, $cart, $sessionId) {
+                $cartModel::query()
+                    ->where('session_id', $sessionId)
+                    ->whereNull('customer_id')
+                    ->whereKeyNot($cart->getKey())
+                    ->delete();
 
-            $cart->update(['session_id' => $sessionId]);
+                $cart->update(['session_id' => $sessionId]);
+            }, 20, fn (\Throwable $e) => $e instanceof UniqueConstraintViolationException);
         }
 
         return $cart;

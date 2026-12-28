@@ -52,6 +52,24 @@ class CartAdoptMergeTest extends TestCase
     }
 
     #[Test]
+    public function adopt_survives_a_guest_cart_opened_by_a_parallel_message()
+    {
+        $held = Cart::factory()->create(['session_id' => 'socket-old', 'customer_id' => null]);
+
+        // Right before the re-bind is written, the connection's other message opens its cart.
+        $rival = null;
+        Cart::updating(function (Cart $cart) use (&$rival) {
+            $rival ??= Cart::factory()->create(['session_id' => 'socket-B', 'customer_id' => null]);
+        });
+
+        $adopted = CartFacade::adopt($held->id, 'socket-B');
+
+        $this->assertTrue($held->is($adopted));
+        $this->assertSame('socket-B', $adopted->fresh()->session_id);
+        $this->assertNull(Cart::find($rival->id));
+    }
+
+    #[Test]
     public function adopt_never_steals_a_customer_owned_cart()
     {
         $user = User::factory()->create();
