@@ -36,6 +36,7 @@ class CartItemResource extends JsonResource
             // The chosen price (a product sold in several options) and what the buyer
             // attached to this line (e.g. a brief); both null/empty when unused.
             'price_id' => $this->price_id,
+            'option' => $this->optionName($purchasable),
             'parameters' => (object) ((array) ($this->parameters ?? [])),
             'purchasable' => $purchasable ? [
                 'id' => $purchasable->getKey(),
@@ -47,6 +48,27 @@ class CartItemResource extends JsonResource
                 'virtual' => (bool) ($purchasable->virtual ?? false),
             ] : null,
         ];
+    }
+
+    /**
+     * Name of the chosen price when the purchasable is sold in several active ones
+     * ("A4"), translated through the price's `meta.i18n.<locale>.name`. Null for
+     * something sold at one price: there was nothing to choose.
+     */
+    private function optionName(mixed $purchasable): ?string
+    {
+        if (! $this->price_id || ! is_object($purchasable) || ! method_exists($purchasable, 'prices')) {
+            return null;
+        }
+
+        if ($purchasable->prices()->where('active', true)->count() < 2) {
+            return null;
+        }
+
+        $price = $this->price()->first();
+        $name = trim((string) (data_get($price?->meta, 'i18n.'.app()->getLocale().'.name') ?: $price?->name));
+
+        return $name !== '' ? $name : null;
     }
 
     /**

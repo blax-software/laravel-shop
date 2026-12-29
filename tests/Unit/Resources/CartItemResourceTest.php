@@ -36,9 +36,33 @@ class CartItemResourceTest extends TestCase
         $this->assertSame('Two cats in space', ((array) $items['Portrait']['parameters'])['brief']);
         $this->assertTrue($items['Portrait']['purchasable']['virtual']);
         $this->assertSame(7000, $items['Portrait']['price']);
+        $this->assertSame('A4', $items['Portrait']['option']);
 
+        $this->assertNull($items['Keychain']['option'], 'one price, nothing to choose');
         $this->assertSame([], (array) $items['Keychain']['parameters']);
         $this->assertFalse($items['Keychain']['purchasable']['virtual']);
+    }
+
+    #[Test]
+    public function the_option_name_follows_the_locale_and_counts_only_active_prices()
+    {
+        config(['shop.cart.prices_as_options' => true]);
+
+        $print = Product::factory()->create(['name' => 'Print', 'manage_stock' => false]);
+        $price = fn (array $attributes) => ProductPrice::factory()->create($attributes + ['purchasable_id' => $print->id, 'purchasable_type' => Product::class, 'is_default' => false, 'active' => true]);
+        $small = $price(['name' => 'Small', 'is_default' => true, 'meta' => ['i18n' => ['de' => ['name' => 'Klein']]]]);
+        $large = $price(['name' => 'Large']);
+
+        $cart = Cart::create(['currency' => 'EUR']);
+        $cart->addToCart($small, 1);
+        $option = fn () => CartResource::make($cart->fresh())->toArray(new Request)['items']->toArray(new Request)[0]['option'];
+
+        $this->assertSame('Small', $option());
+        app()->setLocale('de');
+        $this->assertSame('Klein', $option());
+
+        $large->update(['active' => false]);
+        $this->assertNull($option());
     }
 
     #[Test]
