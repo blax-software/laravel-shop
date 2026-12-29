@@ -22,6 +22,7 @@
 - [Purchasing](./03-purchasing.md) - Order and purchase flow
 - [Stripe Checkout](./04-stripe-checkout.md) - Checkout integration
 - [Product Relations](./05-product-relations.md) - How products relate to each other
+- [Stock in carts](./07-stock-in-carts.md) - What is in a cart is kept for it, stock per option
 
 ## Quick Start
 

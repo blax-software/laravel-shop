@@ -33,7 +33,11 @@ class CartItem extends Model
         'meta',
         'from',
         'until',
+        'reserved_until',
     ];
+
+    /** The most this line can hold, filled in by {@see Cart::linesWithLimits()}; null = no limit. */
+    public ?int $maxQuantity = null;
 
     protected $casts = [
         'quantity' => 'integer',
@@ -46,6 +50,7 @@ class CartItem extends Model
         'meta' => 'array',
         'from' => 'datetime',
         'until' => 'datetime',
+        'reserved_until' => 'datetime',
     ];
 
     protected $appends = [
@@ -126,6 +131,14 @@ class CartItem extends Model
         }
 
         return null;
+    }
+
+    /** The counted product this line takes pieces of (shop.cart.reservation), null when there is nothing to hold. */
+    public function heldProduct(): ?Product
+    {
+        $product = $this->purchasable instanceof ProductPrice ? $this->purchasable->purchasable : $this->purchasable;
+
+        return $product instanceof Product && $product->canBeHeldInCarts() ? $product : null;
     }
 
     public function getSubtotal(): float

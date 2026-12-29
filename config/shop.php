@@ -321,6 +321,21 @@ return [
 
         // Cart deletion: delete unused carts after this many hours of inactivity
         'deletion_hours' => env('SHOP_CART_DELETION_HOURS', 24),
+
+        // Keep what is in a cart for that cart (products with manage_stock): nobody can put
+        // more into a cart than is free, and nobody else can buy what sits in one. Off by
+        // default. See docs/07-stock-in-carts.md.
+        'reservation' => [
+            'enabled' => env('SHOP_CART_RESERVATION', false),
+
+            // How long a cart keeps its pieces after its last change.
+            'minutes' => env('SHOP_CART_RESERVATION_MINUTES', 30),
+
+            // How long the payment page stays open (Stripe allows 30 minutes or more), and how
+            // much longer the pieces are kept for a payment made in the last second.
+            'checkout_minutes' => env('SHOP_CART_RESERVATION_CHECKOUT_MINUTES', 30),
+            'grace_minutes' => env('SHOP_CART_RESERVATION_GRACE_MINUTES', 10),
+        ],
     ],
 
     // Order configuration

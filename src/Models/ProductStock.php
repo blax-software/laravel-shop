@@ -47,6 +47,7 @@ class ProductStock extends Model
 
     protected $fillable = [
         'product_id',
+        'price_id',
         'quantity',
         'type',
         'status',

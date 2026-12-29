@@ -29,6 +29,7 @@ use Blax\Shop\Exceptions\ProductHasNoPriceException;
 use Blax\Shop\Services\CartService;
 use Blax\Shop\Traits\ChecksIfBooking;
 use Blax\Shop\Traits\HasBookingPriceCalculation;
+use Blax\Shop\Traits\HoldsStock;
 use Blax\Workkit\Traits\HasExpiration;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -45,7 +46,7 @@ use Workbench\App\Models\User;
 
 class Cart extends Model
 {
-    use ChecksIfBooking, HasBookingPriceCalculation, HasExpiration, HasFactory, HasUuids;
+    use ChecksIfBooking, HasBookingPriceCalculation, HasExpiration, HasFactory, HasUuids, HoldsStock;
 
     protected $fillable = [
         'session_id',
@@ -1004,6 +1005,7 @@ class Cart extends Model
      * @param  \DateTimeInterface|null  $until  Optional end date for bookings
      *
      * @throws \Exception If the item doesn't implement Cartable interface
+     * @throws NotEnoughStockException With `shop.cart.reservation` on: more than is free, see {@see HoldsStock}
      */
     public function addToCart(
         Model $cartable,
@@ -1011,6 +1013,19 @@ class Cart extends Model
         array $parameters = [],
         ?\DateTimeInterface $from = null,
         ?\DateTimeInterface $until = null
+    ): CartItem {
+        $add = fn () => $this->addLine($cartable, $quantity, $parameters, $from, $until);
+
+        return static::holdsStock() ? $this->addingStock($cartable, $quantity, $add)->refresh() : $add();
+    }
+
+    /** The adding itself, see {@see self::addToCart()}. */
+    protected function addLine(
+        Model $cartable,
+        int $quantity,
+        array $parameters,
+        ?\DateTimeInterface $from,
+        ?\DateTimeInterface $until
     ): CartItem {
         // $cartable must implement Cartable
         if (! $cartable instanceof Cartable) {
@@ -1533,6 +1548,33 @@ class Cart extends Model
         int $quantity = 1,
         array $parameters = []
     ): CartItem|true {
+        $this->closeOpenCheckout();
+
+        return tap($this->removeLine($cartable, $quantity, $parameters), fn () => $this->holdStock());
+    }
+
+    /**
+     * Set a line to a quantity. With `shop.cart.reservation` on only as far as there are pieces.
+     *
+     * @throws NotEnoughStockException
+     */
+    public function setLineQuantity(CartItem $item, int $quantity): CartItem
+    {
+        if (! static::holdsStock() || ! $item->purchasable) {
+            return tap($item)->update(['quantity' => $quantity]);
+        }
+
+        // Counted from the line as it is under the lock, not as it was when the request came in.
+        return $this->addingStock(
+            $item->price()->first() ?? $item->purchasable,
+            fn () => $quantity - (int) $this->items()->whereKey($item->getKey())->value('quantity'),
+            fn () => tap($item->refresh())->update(['quantity' => $quantity]),
+        )->refresh();
+    }
+
+    /** The removing itself, see {@see self::removeFromCart()}. */
+    protected function removeLine(Model $cartable, int $quantity, array $parameters): CartItem|true
+    {
         // If a CartItem is passed directly, handle it
         if ($cartable instanceof CartItem) {
             $item = $cartable;
@@ -2162,8 +2204,8 @@ class Cart extends Model
                         }
                     }
                 }
-            } elseif ($product->manage_stock) {
-                // For regular products with managed stock
+            } elseif ($product->manage_stock && ! static::holdsStock()) {
+                // For regular products with managed stock (held ones are checked below, all lines together)
                 $available = $product->getAvailableStock();
                 if ($item->quantity > $available) {
                     if ($throws) {
@@ -2175,6 +2217,17 @@ class Cart extends Model
                     }
                 }
             }
+        }
+
+        // With shop.cart.reservation on: what other carts keep is not available to this one.
+        $short = static::holdsStock() ? $this->linesWithLimits()->first(fn (CartItem $line) => $line->maxQuantity !== null && $line->quantity > $line->maxQuantity) : null;
+
+        if ($short) {
+            if ($throws) {
+                throw new NotEnoughStockException("Product '{$short->purchasable->name}' has only {$short->maxQuantity} items in stock. Requested: {$short->quantity}");
+            }
+
+            return false;
         }
 
         return true;
@@ -2231,12 +2284,17 @@ class Cart extends Model
      */
     public function checkout(): static
     {
-        return DB::transaction(function () {
+        $checkout = function () {
             // Lock the cart to prevent concurrent checkouts
             $this->lockForUpdate();
 
             // Validate cart before proceeding
             $this->validateForCheckout();
+
+            // The pieces leave the stock below, so they are no longer kept as well.
+            if (static::holdsStock()) {
+                $this->items()->update(['reserved_until' => null]);
+            }
 
             $items = $this->items()
                 ->with('purchasable')
@@ -2322,7 +2380,7 @@ class Cart extends Model
                 }
 
                 $purchase = $this->customer->purchase(
-                    $product->prices()->first(),
+                    (static::holdsStock() ? $item->price()->first() : null) ?? $product->prices()->first(),
                     $quantity,
                     null,
                     $from,
@@ -2350,7 +2408,9 @@ class Cart extends Model
             $order = $orderModel::createFromCart($this);
 
             return $this;
-        });
+        };
+
+        return static::holdsStock() ? $this->withStockLocked(null, $checkout, attempts: 1) : DB::transaction($checkout);
     }
 
     /** Whether the purchasable is sold in more than one price, i.e. the buyer picked an option. */
@@ -2451,6 +2511,12 @@ class Cart extends Model
 
         // Validate cart before proceeding (doesn't convert it)
         $this->validateForCheckout();
+
+        // Keep the pieces for as long as somebody can pay on Stripe's page, plus the time a
+        // payment made in the last second needs to arrive (shop.cart.reservation).
+        $payMinutes = max(30, (int) config('shop.cart.reservation.checkout_minutes', 30));
+        $this->closeOpenCheckout();
+        $this->holdStock($payMinutes + (int) config('shop.cart.reservation.grace_minutes', 10), strict: true);
 
         // Create ProductPurchase records for each cart item. A buyer who left an
         // earlier session (cancel, back button) may have changed the cart since:
@@ -2651,6 +2717,12 @@ class Cart extends Model
             ], $options['metadata'] ?? []),
         ];
 
+        // Stripe closes the page when the hold ends. It wants at least 30 minutes, counted on
+        // its own clock, hence the extra minute.
+        if (static::holdsStock()) {
+            $sessionParams['expires_at'] = now()->addMinutes($payMinutes + 1)->getTimestamp();
+        }
+
         if ($adaptivePricing = $this->checkoutAdaptivePricing()) {
             $sessionParams['adaptive_pricing'] = $adaptivePricing;
         }
@@ -2702,6 +2774,9 @@ class Cart extends Model
                 'cart_id' => $this->id,
                 'error' => $e->getMessage(),
             ]);
+
+            // Nobody is paying: back to the normal time.
+            $this->holdStock();
 
             throw $e;
         }

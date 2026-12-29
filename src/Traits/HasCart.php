@@ -73,7 +73,8 @@ trait HasCart
             // Stock will be validated and claimed at checkout based on the booking dates
             $isBookingOrPool = $product->isBooking() || $product->isPool();
 
-            if (!$isBookingOrPool) {
+            // With shop.cart.reservation the cart line itself keeps the pieces (HoldsStock).
+            if (!$isBookingOrPool && !Cart::holdsStock()) {
                 // For regular products, claim stock immediately to prevent overselling
                 $product->claimStock($quantity);
             }
@@ -113,6 +114,10 @@ trait HasCart
     public function updateCartQuantity(CartItem $cartItem, int $quantity): CartItem
     {
         $product = $cartItem->purchasable;
+
+        if (Cart::holdsStock()) {
+            return $cartItem->cart->setLineQuantity($cartItem, $quantity);
+        }
 
         // Validate stock
         if ($product->manage_stock && $product->getAvailableStock() < $quantity) {

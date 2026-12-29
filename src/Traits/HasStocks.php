@@ -318,6 +318,8 @@ trait HasStocks
      * @param StockStatus|null $status Optional status (defaults to COMPLETED, or PENDING for CLAIMED type)
      * @param string|null $note Optional note for documentation purposes
      * @param Model|null $referencable Optional polymorphic reference to related model
+     * @param string|null $priceId The option (price) the pieces belong to, for products that count each
+     *        option on its own (see {@see \Blax\Shop\Services\StockLevels}); not for claims
      * @return bool|\Blax\Shop\Models\ProductStock True if successful for non-CLAIMED types, ProductStock instance for CLAIMED type, false if stock management disabled
      * @throws NotEnoughStockException If insufficient stock available for DECREASE or CLAIMED types
      */
@@ -328,7 +330,8 @@ trait HasStocks
         ?DateTimeInterface $from = null,
         ?StockStatus $status = null,
         ?string $note = null,
-        ?Model $referencable = null
+        ?Model $referencable = null,
+        ?string $priceId = null
     ): bool|\Blax\Shop\Models\ProductStock {
         if (!$this->manage_stock) {
             return false;
@@ -352,7 +355,8 @@ trait HasStocks
         if (!$isPositive) {
             // Only validate for COMPLETED status (PENDING doesn't affect available stock)
             $effectiveStatus = $status ?? StockStatus::COMPLETED;
-            if ($effectiveStatus === StockStatus::COMPLETED && $this->getAvailableStock() < $quantity) {
+            $available = $priceId === null ? $this->getAvailableStock() : $this->stockOf($priceId);
+            if ($effectiveStatus === StockStatus::COMPLETED && $available < $quantity) {
                 throw new NotEnoughStockException("Not enough stock available for product ID {$this->id}");
             }
         }
@@ -360,6 +364,7 @@ trait HasStocks
         $adjustedQuantity = $isPositive ? $quantity : -$quantity;
 
         $this->stocks()->create([
+            ...($priceId !== null ? ['price_id' => $priceId] : []),
             'quantity' => $adjustedQuantity,
             'type' => $type,
             'status' => $status ?? StockStatus::COMPLETED,

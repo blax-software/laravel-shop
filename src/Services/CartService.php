@@ -158,10 +158,15 @@ class CartService
             return $userCart;
         }
 
+        // Both carts change: a payment page that is still open would charge for the old content.
+        $guestCart->closeOpenCheckout();
+
         $moved = $guestCart->items()->update(['cart_id' => $userCart->getKey()]);
 
         if ($moved > 0) {
             $userCart->touchActivity();
+            $userCart->closeOpenCheckout();
+            $userCart->holdStock();
         }
 
         // Detach the emptied guest cart so adopt()/guest() can't resurrect it.
@@ -283,6 +288,10 @@ class CartService
     {
         $cart = $cartItem->cart;
         $product = $cartItem->purchasable;
+
+        if (Cart::holdsStock()) {
+            return $cart->setLineQuantity($cartItem, $quantity);
+        }
 
         if ($product && method_exists($product, 'getCurrentPrice')) {
             // Update quantity and subtotal

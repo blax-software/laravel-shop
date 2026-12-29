@@ -171,13 +171,20 @@ class StripeWebhookController
     {
         // Only update if not already converted
         if ($cart->status !== CartStatus::CONVERTED) {
-            $cart->update([
-                'status' => CartStatus::CONVERTED,
-                'converted_at' => now(),
-            ]);
+            $convert = function () use ($cart, $session) {
+                $cart->update([
+                    'status' => CartStatus::CONVERTED,
+                    'converted_at' => now(),
+                ]);
 
-            // Update associated purchases and claim stocks
-            $this->updatePurchasesForSession($cart, $session);
+                // Update associated purchases and claim stocks
+                $this->updatePurchasesForSession($cart, $session);
+            };
+
+            // With shop.cart.reservation the cart's hold ends here and its pieces leave the
+            // stock: both at once, so nobody sees them as free in between. One attempt only,
+            // Stripe sends the event again if it fails.
+            Cart::holdsStock() ? $cart->withStockLocked(null, $convert, attempts: 1) : $convert();
 
             Log::info('Cart converted via Stripe checkout', [
                 'cart_id' => $cart->id,
@@ -197,6 +204,8 @@ class StripeWebhookController
                 'cart_id' => $cart->id,
                 'session_id' => $session->id,
             ]);
+
+            $this->noteMissingStock($cart, $order);
         }
 
         // Persist the addresses Stripe collected during checkout so the
@@ -385,6 +394,13 @@ class StripeWebhookController
                     OrderNote::TYPE_PAYMENT,
                     false
                 );
+            }
+
+            // The pieces left the stock when the buyer finished the checkout page.
+            if (Cart::holdsStock() && ! $order?->paid_at) {
+                foreach ($this->countedPurchases($cart) as [$purchase, $product]) {
+                    $product->returnStockOfPurchase($purchase);
+                }
             }
         }
 
@@ -931,6 +947,32 @@ class StripeWebhookController
     }
 
     /**
+     * Paid, but not (all) there: tell the staff on the order. Holds make this rare, a stock
+     * number lowered by hand while somebody pays can still cause it.
+     */
+    protected function noteMissingStock(Cart $cart, Order $order): void
+    {
+        if (! Cart::holdsStock()) {
+            return;
+        }
+
+        foreach ($this->countedPurchases($cart) as [$purchase, $product]) {
+            if (($missing = (int) $purchase->quantity - $product->stockTakenBy($purchase)) > 0) {
+                $order->addNote("Not enough stock: {$missing} of {$purchase->quantity} x {$product->name} missing.", OrderNote::TYPE_SYSTEM, false);
+            }
+        }
+    }
+
+    /** @return list<array{0: ProductPurchase, 1: Product}> purchases of a cart whose product is counted piece by piece */
+    protected function countedPurchases(Cart $cart): array
+    {
+        return ProductPurchase::where('cart_id', $cart->id)->get()
+            ->map(fn (ProductPurchase $purchase) => [$purchase, $purchase->purchasable])
+            ->filter(fn (array $pair) => $pair[1] instanceof Product && $pair[1]->canBeHeldInCarts())
+            ->values()->all();
+    }
+
+    /**
      * Claim stock for a purchase (used after successful payment)
      */
     protected function claimStockForPurchase(ProductPurchase $purchase)
@@ -982,7 +1024,9 @@ class StripeWebhookController
             } else {
                 // For simple/consumable products (like shampoo bottle):
                 // Decrease stock immediately (no timespan needed)
-                if ($product->manage_stock) {
+                if (Cart::holdsStock()) {
+                    $product->takeStockForPurchase($purchase);
+                } elseif ($product->manage_stock) {
                     $product->decreaseStock($purchase->quantity);
                 }
             }

@@ -79,5 +79,8 @@ abstract class TestCase extends Orchestra
 
         $migration = include __DIR__ . '/../database/migrations/2026_09_03_000001_create_stripe_transactions_table.php';
         $migration->up();
+
+        $migration = include __DIR__ . '/../database/migrations/2026_12_29_000001_add_stock_reservations_and_option_stock.php';
+        $migration->up();
     }
 }

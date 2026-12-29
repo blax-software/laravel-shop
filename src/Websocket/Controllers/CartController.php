@@ -79,8 +79,8 @@ class CartController extends \BlaxSoftware\LaravelWebSockets\Websocket\Controlle
 
         try {
             $this->cart->addToCart(cartable: $addable, quantity: $data['quantity']);
-        } catch (NotEnoughStockException) {
-            return $this->error(['message' => __('shop::cart.out_of_stock')]);
+        } catch (NotEnoughStockException $e) {
+            return $this->notEnoughStock($e);
         } catch (\Throwable $e) {
             return $this->error([
                 'message' => __('shop::cart.add_failed'),
@@ -214,6 +214,25 @@ class CartController extends \BlaxSoftware\LaravelWebSockets\Websocket\Controlle
                 'status' => $order->status,
             ] : null,
             'cart' => CartResource::make($this->cart),
+        ]);
+    }
+
+    /** Error code: more was asked for than this cart can have. */
+    public const NOT_ENOUGH_STOCK = 'not_enough_stock';
+
+    /**
+     * `{message, code, available, in_cart, held_by_others}`: how many this cart can have at
+     * most, how many it has, and how many sit in other carts and may become free again.
+     * The numbers are null without `shop.cart.reservation`.
+     */
+    protected function notEnoughStock(NotEnoughStockException $e)
+    {
+        return $this->error([
+            'message' => __('shop::cart.out_of_stock'),
+            'code' => self::NOT_ENOUGH_STOCK,
+            'available' => $e->available,
+            'in_cart' => $e->inCart,
+            'held_by_others' => $e->heldByOthers,
         ]);
     }
 

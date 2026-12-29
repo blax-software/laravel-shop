@@ -7,6 +7,7 @@ namespace Blax\Shop\Traits;
 use Blax\Shop\Contracts\Purchasable;
 use Blax\Shop\Enums\ProductType;
 use Blax\Shop\Enums\PurchaseStatus;
+use Blax\Shop\Enums\StockType;
 use Blax\Shop\Exceptions\MultiplePurchaseOptions;
 use Blax\Shop\Exceptions\NotEnoughStockException;
 use Blax\Shop\Exceptions\NotPurchasable;
@@ -94,9 +95,14 @@ trait HasShoppingCapabilities
             throw new \Exception("The product is not purchasable");
         }
 
+        // With shop.cart.reservation: what sits in carts is not for sale, and options with
+        // their own numbers lose their own pieces.
+        $holds = Cart::holdsStock() && $product instanceof Product && $product->canBeHeldInCarts();
+        $optionId = $holds && $product->countsStockPerOption() ? $price->getKey() : null;
+
         // Validate stock availability
         if ($product->manage_stock) {
-            $available = $product->getAvailableStock();
+            $available = $holds ? $product->freeStock($optionId) : $product->getAvailableStock();
             if ($available < $quantity) {
                 throw new NotEnoughStockException("Insufficient stock. Available: {$available}, Requested: {$quantity}");
             }
@@ -115,7 +121,11 @@ trait HasShoppingCapabilities
         }
 
         // Decrease stock (for bookings, pass the until date as expiry so stock returns after booking ends)
-        if (!$product->decreaseStock($quantity, $isBooking ? $until : null)) {
+        $decreased = $optionId
+            ? $product->adjustStock(StockType::DECREASE, $quantity, priceId: $optionId)
+            : $product->decreaseStock($quantity, $isBooking ? $until : null);
+
+        if (!$decreased) {
             throw new \Exception("Unable to decrease stock");
         }
 
@@ -131,6 +141,7 @@ trait HasShoppingCapabilities
             'until' => $until,
             'meta' => $meta,
             'amount' => $price->unit_amount * $quantity,
+            ...($optionId ? ['price_id' => $optionId] : []),
         ]);
 
         // Trigger product actions

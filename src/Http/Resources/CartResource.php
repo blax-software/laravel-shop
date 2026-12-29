@@ -25,7 +25,7 @@ class CartResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $items = $this->items()->with('purchasable')->get();
+        $items = $this->resource->linesWithLimits();
 
         return [
             'id' => $this->id,
@@ -35,6 +35,8 @@ class CartResource extends JsonResource
             'item_count' => (int) $items->sum('quantity'),
             'is_converted' => $this->isConverted(),
             'is_ready_to_checkout' => $this->is_ready_to_checkout,
+            // Until when everything in here is kept for this cart (shop.cart.reservation).
+            'reserved_until' => $items->pluck('reserved_until')->filter()->min()?->toIso8601String(),
             'items' => CartItemResource::collection($items),
         ];
     }

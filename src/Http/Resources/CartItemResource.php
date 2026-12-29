@@ -33,6 +33,10 @@ class CartItemResource extends JsonResource
             'regular_price' => $this->regular_price === null ? null : (int) $this->regular_price,
             'subtotal' => $this->subtotal === null ? null : (int) $this->subtotal,
             'currency' => $this->currency,
+            // With shop.cart.reservation: the most this line can hold (null = no limit; below
+            // `quantity` the pieces are gone) and until when they are kept for this cart.
+            'max_quantity' => $this->resource->maxQuantity,
+            'reserved_until' => $this->reserved_until?->toIso8601String(),
             // The chosen price (a product sold in several options) and what the buyer
             // attached to this line (e.g. a brief); both null/empty when unused.
             'price_id' => $this->price_id,

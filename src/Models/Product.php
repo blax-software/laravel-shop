@@ -23,6 +23,7 @@ use Blax\Shop\Exceptions\InvalidBookingConfigurationException;
 use Blax\Shop\Exceptions\InvalidPoolConfigurationException;
 use Blax\Shop\Services\CartService;
 use Blax\Shop\Traits\ChecksIfBooking;
+use Blax\Shop\Traits\HasCartReservations;
 use Blax\Shop\Traits\HasCategories;
 use Blax\Shop\Traits\HasPrices;
 use Blax\Shop\Traits\HasPricingStrategy;
@@ -94,7 +95,7 @@ use Illuminate\Support\Facades\Cache;
  */
 class Product extends Model implements Purchasable, Cartable
 {
-    use HasFactory, HasUuids, HasMetaTranslation, HasStocks, HasPrices, HasPricingStrategy, HasCategories, HasProductRelations, MayBePoolProduct, MayBeLoanableProduct, ChecksIfBooking;
+    use HasFactory, HasUuids, HasMetaTranslation, HasStocks, HasCartReservations, HasPrices, HasPricingStrategy, HasCategories, HasProductRelations, MayBePoolProduct, MayBeLoanableProduct, ChecksIfBooking;
 
     /**
      * Tax class of a multi-purpose voucher: a voucher (gift card, store credit) that
